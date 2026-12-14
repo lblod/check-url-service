@@ -10,7 +10,8 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const REQUIRE_AUTHENTICATION = process.env.REQUIRE_AUTHENTICATION !== 'false';
 const USER_AGENT =
-    process.env.VALIDATE_URL_USER_AGENT || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/74.0.3729.169 Safari/537.36 LBLOD check url service';
+    process.env.VALIDATE_URL_USER_AGENT ||
+    'Mozilla/5.0 (compatible; check-url-service/0.2.0; +https://github.com/lblod/check-url-service)';
 const SESSION_GRAPH = 'http://mu.semte.ch/graphs/sessions';
 const USE_SUDO = process.env.ALLOW_MU_AUTH_SUDO === 'true';
 
@@ -231,6 +232,15 @@ function findFailureReason(error) {
     return null;
 }
 
+// Some sites answer automated clients with a bot challenge instead of the
+// real page; Cloudflare marks those responses with `cf-mitigated: challenge`.
+// The check cannot solve such a challenge, while the link usually works fine
+// in a browser. The outcome is therefore inconclusive rather than negative,
+// so the response for this case deliberately leaves out `status`.
+function isBotChallenge(response) {
+    return response.headers.get('cf-mitigated') === 'challenge';
+}
+
 app.get('/', (req, res) => {
     res.send('Hello from the check-url-service.');
 });
@@ -332,6 +342,14 @@ app.post('/check', async (req, res) => {
             } catch (error) {
                 throw createCheckError('blocked', error.message);
             }
+        }
+
+        if (isBotChallenge(response)) {
+            return res.json({
+                url: response.url || currentUrl.href,
+                statusCode: response.status,
+                reason: 'challenged'
+            });
         }
 
         return res.json({
