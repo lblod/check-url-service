@@ -1,6 +1,9 @@
 import { app, query, sparqlEscapeUri } from 'mu';
 import bodyParser from 'body-parser';
-import { Agent } from 'undici';
+// fetch has to come from the same undici package as Agent: the global fetch
+// uses Node's internal undici, and passing this package's Agent to it breaks
+// as soon as the internal and external undici major versions differ.
+import { Agent, fetch } from 'undici';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 
