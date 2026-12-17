@@ -16,9 +16,9 @@ The service accepts a URL through `POST /check` and performs the following check
 - requests are sent with `redirect: "manual"`; redirect responses (301, 302, 303, 307, 308) are followed one hop at a time, up to 5 redirects, and every redirect target goes through the same checks as the original URL (supported protocol, no credentials, public host). A redirect from https to http is refused.
 - the whole chain, including every DNS lookup, is limited to 10 seconds
 - outgoing requests use the `User-Agent` configured via `VALIDATE_URL_USER_AGENT`; Node's default user agent is blocked by some sites
-- the response of the final hop is returned as JSON with the final URL, a boolean `status`, and the HTTP `statusCode`
+- the response of the final hop is returned as JSON with the final URL, a boolean `status`, and the HTTP `statusCode`; a bot challenge is reported as inconclusive without `status`
 
-The implementation uses Node's built-in `fetch` and Undici with a pinned DNS lookup; every hop in a redirect chain is pinned to the addresses that were validated up front, so redirects can never lead the check to a private or internal host.
+The implementation uses `fetch` and `Agent` from the Undici package with a pinned DNS lookup; every hop in a redirect chain is pinned to the addresses that were validated up front, so redirects can never lead the check to a private or internal host.
 
 ## Installation
 
@@ -166,12 +166,15 @@ Without the grant and without sudo, every call gets 401.
 
 - target responds: `200 { url, status, statusCode }`
 - target is dead or a redirect is refused: `200 { url, status: false, statusCode: null, reason }`
+- target answers with a bot challenge: `200 { url, statusCode, reason: "challenged" }` (no `status`)
 - input we refuse, also a non-public first target: `400`
 - no session or not logged in: `401`
 - fault of the service: `502`
 - the session check itself fails: `503`
 
 `status` is `true` when the final response is successful (`response.ok`). A 404 or 500 from the target gives `status: false` and the real `statusCode`, without `reason`.
+
+A Cloudflare bot challenge (`cf-mitigated: challenge`) gives no `status`, only `reason: "challenged"`, because the result is inconclusive rather than unreachable.
 
 For a dead target, `url` is the hop that failed. The reasons:
 
@@ -181,6 +184,7 @@ For a dead target, `url` is the hop that failed. The reasons:
 - `connect`: any other failure to connect.
 - `blocked`: a redirect goes to a target we refuse.
 - `redirect`: too many redirects, or a redirect with a broken `Location`.
+- `challenged`: the target returned a Cloudflare bot challenge; `status` is omitted.
 
 ## Notes
 
