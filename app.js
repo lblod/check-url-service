@@ -235,15 +235,6 @@ function findFailureReason(error) {
     return null;
 }
 
-// Some sites answer automated clients with a bot challenge instead of the
-// real page; Cloudflare marks those responses with `cf-mitigated: challenge`.
-// The check cannot solve such a challenge, while the link usually works fine
-// in a browser. The outcome is therefore inconclusive rather than negative,
-// so the response for this case deliberately leaves out `status`.
-function isBotChallenge(response) {
-    return response.headers.get('cf-mitigated') === 'challenge';
-}
-
 app.get('/', (req, res) => {
     res.send('Hello from the check-url-service.');
 });
@@ -347,11 +338,11 @@ app.post('/check', async (req, res) => {
             }
         }
 
-        if (isBotChallenge(response)) {
+        // The link is blocked by the target: potential bot protection or IP block
+        if (response.status === 403) {
             return res.json({
                 url: response.url || currentUrl.href,
-                statusCode: response.status,
-                reason: 'challenged'
+                reason: 'blocked by target'
             });
         }
 

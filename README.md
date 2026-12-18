@@ -174,8 +174,6 @@ Without the grant and without sudo, every call gets 401.
 
 `status` is `true` when the final response is successful (`response.ok`). A 404 or 500 from the target gives `status: false` and the real `statusCode`, without `reason`.
 
-A Cloudflare bot challenge (`cf-mitigated: challenge`) gives no `status`, only `reason: "challenged"`, because the result is inconclusive rather than unreachable.
-
 For a dead target, `url` is the hop that failed. The reasons:
 
 - `dns`: the host name does not resolve.
@@ -184,7 +182,7 @@ For a dead target, `url` is the hop that failed. The reasons:
 - `connect`: any other failure to connect.
 - `blocked`: a redirect goes to a target we refuse.
 - `redirect`: too many redirects, or a redirect with a broken `Location`.
-- `challenged`: the target returned a Cloudflare bot challenge; `status` is omitted.
+- `blocked by target`: the target returned a `403 Forbidden` as part of bot protection; `status` is omitted.
 
 ## Notes
 
