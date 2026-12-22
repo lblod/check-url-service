@@ -12,9 +12,10 @@ const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const REQUIRE_AUTHENTICATION = process.env.REQUIRE_AUTHENTICATION !== 'false';
+const ALLOW_HTTP = process.env.VALIDATE_URL_ALLOW_HTTP === 'true';
 const USER_AGENT =
     process.env.VALIDATE_URL_USER_AGENT ||
-    'Mozilla/5.0 (compatible; check-url-service/0.2.0; +https://github.com/lblod/check-url-service)';
+    'Mozilla/5.0 (compatible; check-url-service/0.2.3; +https://github.com/lblod/check-url-service)';
 const SESSION_GRAPH = 'http://mu.semte.ch/graphs/sessions';
 const USE_SUDO = process.env.ALLOW_MU_AUTH_SUDO === 'true';
 
@@ -113,11 +114,9 @@ function assertAllowedUrl(parsedUrl) {
         throw new Error('URLs containing credentials are not supported');
     }
 
-    const allowHttp = process.env.VALIDATE_URL_ALLOW_HTTP === 'true';
-
     if (
         parsedUrl.protocol !== 'https:' &&
-        !(allowHttp && parsedUrl.protocol === 'http:')
+        !(ALLOW_HTTP && parsedUrl.protocol === 'http:')
     ) {
         throw new Error('Unsupported URL protocol');
     }
@@ -281,19 +280,7 @@ app.post('/check', async (req, res) => {
 
         for (let redirects = 0; ; redirects += 1) {
             const hostname = currentUrl.hostname.replace(/^\[|\]$/g, '');
-            let addresses;
-
-            try {
-                addresses = await resolvePublicAddresses(hostname, signal);
-            } catch (error) {
-                if (redirects === 0 && error.reason === 'blocked') {
-                    return res.status(400).json({
-                        error: error.message
-                    });
-                }
-
-                throw error;
-            }
+            const addresses = await resolvePublicAddresses(hostname, signal);
 
             await agent?.close();
             agent = createPinnedAgent(hostname, addresses);
@@ -323,13 +310,22 @@ app.post('/check', async (req, res) => {
                 break;
             }
 
-            const nextUrl = new URL(location, currentUrl);
+            let nextUrl;
 
-            if (currentUrl.protocol === 'https:' && nextUrl.protocol === 'http:') {
-                throw createCheckError('blocked', 'Redirect from https to http');
+            try {
+                nextUrl = new URL(location, currentUrl);
+            } catch {
+                throw createCheckError('redirect', 'Redirect to an invalid URL');
             }
 
+            const downgradedToHttp = currentUrl.protocol === 'https:' && nextUrl.protocol === 'http:';
+
             currentUrl = nextUrl;
+
+            // A redirect may not downgrade to plain http, unless http is allowed.
+            if (!ALLOW_HTTP && downgradedToHttp) {
+                throw createCheckError('blocked', 'Redirect from https to http');
+            }
 
             try {
                 assertAllowedUrl(currentUrl);
@@ -359,6 +355,14 @@ app.post('/check', async (req, res) => {
         if (!reason) {
             return res.status(502).json({
                 error: 'Unable to check the URL'
+            });
+        }
+
+        if (reason === 'blocked' || reason === 'redirect') {
+            return res.status(400).json({
+                url: currentUrl,
+                error: error.message,
+                reason
             });
         }
 

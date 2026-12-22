@@ -13,10 +13,10 @@ The service accepts a URL through `POST /check` and performs the following check
 - credentials in the URL (`user:pass@host`) are rejected
 - only `https:` is allowed by default; `http:` is accepted only when `VALIDATE_URL_ALLOW_HTTP=true`
 - the hostname must resolve to a public address; private, loopback, link-local and other non-public addresses are rejected
-- requests are sent with `redirect: "manual"`; redirect responses (301, 302, 303, 307, 308) are followed one hop at a time, up to 5 redirects, and every redirect target goes through the same checks as the original URL (supported protocol, no credentials, public host). A redirect from https to http is refused.
+- requests are sent with `redirect: "manual"`; redirect responses (301, 302, 303, 307, 308) are followed one hop at a time, up to 5 redirects, and every redirect target goes through the same checks as the original URL (supported protocol, no credentials, public host). A redirect from https to http is refused unless `VALIDATE_URL_ALLOW_HTTP=true`.
 - the whole chain, including every DNS lookup, is limited to 10 seconds
 - outgoing requests use the `User-Agent` configured via `VALIDATE_URL_USER_AGENT`; Node's default user agent is blocked by some sites
-- the response of the final hop is returned as JSON with the final URL, a boolean `status`, and the HTTP `statusCode`; a bot challenge is reported as inconclusive without `status`
+- the response of the final hop is returned as JSON with the final URL, a boolean `status`, and the HTTP `statusCode`; a bot challenge and a link the service refuses to check are inconclusive and come without `status`
 
 The implementation uses `fetch` and `Agent` from the Undici package with a pinned DNS lookup; every hop in a redirect chain is pinned to the addresses that were validated up front, so redirects can never lead the check to a private or internal host.
 
@@ -165,9 +165,10 @@ Without the grant and without sudo, every call gets 401.
 #### Responses
 
 - target responds: `200 { url, status, statusCode }`
-- target is dead or a redirect is refused: `200 { url, status: false, statusCode: null, reason }`
-- target answers with a bot challenge: `200 { url, statusCode, reason: "challenged" }` (no `status`)
-- input we refuse, also a non-public first target: `400`
+- target is dead: `200 { url, status: false, statusCode: null, reason }`
+- target answers with a bot challenge: `200 { url, reason: "blocked by target" }` (no `status`)
+- the service refuses to check the link, for example a non-public target, a refused redirect or too many redirects: `400 { url, error, reason }`
+- input we refuse: `400 { error }`
 - no session or not logged in: `401`
 - fault of the service: `502`
 - the session check itself fails: `503`
@@ -180,13 +181,19 @@ For a dead target, `url` is the hop that failed. The reasons:
 - `timeout`: the 10 seconds are over.
 - `tls`: the certificate is not valid.
 - `connect`: any other failure to connect.
-- `blocked`: a redirect goes to a target we refuse.
-- `redirect`: too many redirects, or a redirect with a broken `Location`.
-- `blocked by target`: the target returned a `403 Forbidden` as part of bot protection; `status` is omitted.
+
+When the service refuses to check the link, there is no verdict either: the link is not claimed broken, the service just could not check it. `url` is the hop it refused, without its credentials, and `error` says why. The reasons:
+
+- `blocked`: the link, or a redirect target, is something the service will not check: a non-public host, an unsupported protocol, credentials in the URL, or a redirect from https to http while `VALIDATE_URL_ALLOW_HTTP` is not enabled.
+- `redirect`: the chain exceeds 5 redirects, or a redirect points to an invalid URL.
+
+The target can also block the check instead of the link. The service then reports the target's answer without a verdict:
+
+- `blocked by target`: the target returned a `403 Forbidden` as part of bot protection or an IP block; `status` is omitted.
 
 ## Notes
 
 - The service rejects links to private or local hosts.
 - Redirects are followed one hop at a time.
-- A redirect chain that exceeds 5 redirects, or that redirects to a URL we refuse (for example plain `http:` while `VALIDATE_URL_ALLOW_HTTP` is not enabled, or from https to http), gives `status: false` with a reason.
+- A redirect chain that exceeds 5 redirects, or that redirects to a URL the service refuses (for example a non-public host, or `http:` while `VALIDATE_URL_ALLOW_HTTP` is not enabled), gives a `400` with the `url` and the reason, without `status`: the service could not check the link, it does not claim the link is broken.
 - The whole chain, including the DNS lookups, is limited to 10 seconds.
